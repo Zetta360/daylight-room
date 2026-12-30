@@ -1,0 +1,320 @@
+namespace room
+
+/// Everything a plan can have, with turned shelves close to two walls.
+fn test_plan() -> Plan {
+    let vase = Thing.new(.Vase, 2.0f32, 2.0f32, 0.0f32)
+    vase.y = 0.4f32
+    Plan {
+        wide: 4.0f32,
+        deep: 5.0f32,
+        high: 2.5f32,
+        openings: [
+            Opening.window(.South, 0.5f32, 1.0f32, 0.5f32, 1.5f32),
+            Opening.window(.South, 2.0f32, 1.9f32, 0.5f32, 1.5f32),
+            Opening.window(.East, 1.0f32, 1.0f32, 0.9f32, 1.2f32),
+            Opening.window(.North, 0.0f32, 1.0f32, 0.9f32, 1.2f32),
+            Opening.door(.West, 4.0f32, 1.0f32, 2.0f32),
+        ],
+        things: [
+            Thing.new(.Bookshelf, 0.16f32, 1.0f32, 90.0f32),
+            Thing.new(.Bookshelf, 3.0f32, 4.84f32, 180.0f32),
+            Thing.new(.Sofa, 2.5f32, 0.6f32, 0.0f32),
+            Thing.new(.Armchair, 1.0f32, 3.0f32, 120.0f32),
+            Thing.new(.Table, 2.0f32, 2.0f32, 45.0f32),
+            Thing.new(.Rug, 2.0f32, 2.0f32, 30.0f32),
+            Thing.new(.Plant, 3.6f32, 0.4f32, 0.0f32),
+            vase,
+        ],
+    }
+}
+
+fn corner(p: view Part, t: u64, k: u64) -> u64 { p.idx[t * 3u64 + k].to_u64() }
+
+test "light lands where it was worked out" {
+    let plan = test_plan()
+    let parts = plan.scene()
+    let checked: u32 = 0u32
+    let wrong: u32 = 0u32
+    for i in 0..parts.len() {
+        if parts[i].is_outside { continue }
+        for t in 0..(parts[i].idx.len() / 3u64) {
+            let a = corner(parts[i], t, 0u64)
+            let b = corner(parts[i], t, 1u64)
+            let c = corner(parts[i], t, 2u64)
+            let mapped = parts[i].on_map[a].x > daylight.OWN_LIGHT
+            // A triangle takes all of its light from the map or none of it.
+            if (parts[i].on_map[b].x > daylight.OWN_LIGHT) != mapped || (parts[i].on_map[c].x > daylight.OWN_LIGHT) != mapped { wrong = wrong + 1u32; continue }
+            if !mapped { continue }
+            for k in 0..15u32 {
+                for j in 0..(15u32 - k) {
+                    let u = (k.to_f32() + 0.3f32) / 15.0f32
+                    let v = (j.to_f32() + 0.3f32) / 15.0f32
+                    let w = 1.0f32 - u - v
+                    let p = parts[i].pos[a].scale(w).add(parts[i].pos[b].scale(u)).add(parts[i].pos[c].scale(v))
+                    // Walls go on behind each other and below the floor, where nobody sees them.
+                    if p.x < 0.0f32 || p.x > plan.wide || p.z < 0.0f32 || p.z > plan.deep || p.y < 0.0f32 { continue }
+                    let at = parts[i].on_map[a].scale(w).add(parts[i].on_map[b].scale(u)).add(parts[i].on_map[c].scale(v))
+                    // The nearest texel, and where that one looked from.
+                    let x = std.f32.clamp(at.x * LIGHT_W.to_f32(), 0.0f32, (LIGHT_W - 1u32).to_f32()).to_u32()
+                    let y = std.f32.clamp(at.y * LIGHT_H.to_f32(), 0.0f32, (LIGHT_H - 1u32).to_f32()).to_u32()
+                    let (from, facing) = plan.map_spot(x, y)
+                    checked = checked + 1u32
+                    // A texel is 4 cm wide at most here, and a rug lies a little above the floor. The rounded edges of the
+                    // rug take the light of the floor too, whichever way they face.
+                    let is_rug = parts[i].paint == .Thing && plan.things[parts[i].thing].kind == .Rug
+                    if from.distance(p) > 0.05f32 || !is_rug && facing.dot(parts[i].nrm[a]) < 0.9f32 { wrong = wrong + 1u32 }
+                }
+            }
+        }
+    }
+    assert wrong == 0u32
+    assert checked > 5000u32
+}
+
+test "furniture close to a wall keeps its own light" {
+    let plan = test_plan()
+    let parts = plan.scene()
+    for i in 0..parts.len() {
+        if parts[i].paint != .Thing { continue }
+        let is_rug = plan.things[parts[i].thing].kind == .Rug
+        for v in 0..parts[i].on_map.len() { assert (parts[i].on_map[v].x > daylight.OWN_LIGHT) == is_rug }
+    }
+}
+
+test "triangles face the way their corners do" {
+    let parts = test_plan().scene()
+    let wrong: u32 = 0u32
+    let all: u32 = 0u32
+    for i in 0..parts.len() {
+        for t in 0..(parts[i].idx.len() / 3u64) {
+            let a = corner(parts[i], t, 0u64)
+            let b = corner(parts[i], t, 1u64)
+            let c = corner(parts[i], t, 2u64)
+            let n = parts[i].pos[b].sub(parts[i].pos[a]).cross(parts[i].pos[c].sub(parts[i].pos[a]))
+            all = all + 1u32
+            if n.dot(parts[i].nrm[a].add(parts[i].nrm[b]).add(parts[i].nrm[c])) <= 0.0f32 { wrong = wrong + 1u32 }
+        }
+    }
+    assert all > 50000u32 && wrong == 0u32
+}
+
+test "furniture has the size and the place it was given" {
+    let plan = test_plan()
+    let parts = plan.scene()
+    for i in 0..parts.len() {
+        if parts[i].paint != .Thing { continue }
+        let t = plan.things[parts[i].thing]
+        // Back to where it was built, facing south.
+        let sc = std.f32.sin_cos(-t.turn * std.f32.PI / 180.0f32)
+        let low = math.Vec3.splat(100.0f32)
+        let top = math.Vec3.splat(-100.0f32)
+        for v in 0..parts[i].pos.len() {
+            let p = parts[i].pos[v].sub(math.Vec3.new(t.x, t.y, t.z))
+            let q = math.Vec3.new(p.x * sc.1 + p.z * sc.0, p.y, -p.x * sc.0 + p.z * sc.1)
+            low = math.Vec3.new(std.f32.min(low.x, q.x), std.f32.min(low.y, q.y), std.f32.min(low.z, q.z))
+            top = math.Vec3.new(std.f32.max(top.x, q.x), std.f32.max(top.y, q.y), std.f32.max(top.z, q.z))
+        }
+        assert low.distance(math.Vec3.new(-t.wide * 0.5f32, 0.0f32, -t.deep * 0.5f32)) < 0.002f32
+        assert top.distance(math.Vec3.new(t.wide * 0.5f32, t.high, t.deep * 0.5f32)) < 0.002f32
+    }
+}
+
+test "a window lets light through and a wall does not" {
+    let plan = test_plan()
+    let used: Vec<bool> = []
+    let tree = plan.model(mut used).tree()
+    let through: u32 = 0u32
+    for i in 0..plan.openings.len() {
+        let o = plan.openings[i]
+        let out = o.wall.outwards()
+        // A quarter along, because wide windows have a bar in the middle.
+        let inside = plan.on_wall(o.wall, o.from + o.wide * 0.25f32, o.sill + o.high * 0.5f32, -0.05f32)
+        if tree.find(inside, out, true).id == daylight.NOTHING { through = through + 1u32; assert o.kind == .Window }
+        let above = plan.on_wall(o.wall, o.from + o.wide * 0.25f32, (o.sill + o.high + plan.high) * 0.5f32, -0.05f32)
+        assert tree.find(above, out, true).id != daylight.NOTHING
+    }
+    assert through == 4u32
+}
+
+test "a plan that cannot be built says why" {
+    assert test_plan().problem() is .None
+    let small = test_plan()
+    small.wide = 0.2f32
+    assert small.problem() is .Some(_)
+    let no_number = test_plan()
+    no_number.high = 0.0f32 / 0.0f32
+    assert no_number.problem() is .Some(_)
+    let over_the_end = test_plan()
+    over_the_end.openings.push(Opening.window(.West, 4.5f32, 0.8f32, 1.0f32, 1.0f32))
+    assert over_the_end.problem() is .Some(_)
+    let on_each_other = test_plan()
+    on_each_other.openings.push(Opening.door(.East, 1.5f32, 0.9f32, 2.0f32))
+    assert on_each_other.problem() is .Some(_)
+    let five_windows = test_plan()
+    five_windows.openings.push(Opening.window(.West, 2.0f32, 1.0f32, 1.0f32, 1.0f32))
+    assert five_windows.problem() is .Some(_)
+    let outdoors = test_plan()
+    outdoors.things.push(Thing.new(.Plant, 4.5f32, 1.0f32, 0.0f32))
+    assert outdoors.problem() is .Some(_)
+}
+
+test "the mark changes with what the light depends on" {
+    let before = test_plan().mark()
+    assert test_plan().mark() == before
+    let moved = test_plan()
+    moved.things[2].x = moved.things[2].x + 0.01f32
+    assert moved.mark() != before
+    let painted = test_plan()
+    painted.walls = 0xF1ECE1u32
+    assert painted.mark() != before
+    let elsewhere = test_plan()
+    elsewhere.place.latitude = 44.0f32
+    assert elsewhere.mark() != before
+}
+
+test "the sun goes from east over south to west" {
+    let place = Place { latitude: 45.0f32, tilt: 0.0f32, first_hour: 6u32, last_hour: 18u32 }
+    let morning = place.day(9.0f32)
+    let noon = place.day(12.0f32)
+    let evening = place.day(15.0f32)
+    assert morning.to_sun.x > 0.5f32 && evening.to_sun.x < -0.5f32 && std.f32.abs(noon.to_sun.x) < 1e-5f32
+    // In March the sun stands as far from straight above as the place is from the equator, here in the south.
+    assert std.f32.abs(noon.to_sun.y - std.f32.cos(std.f32.PI / 4.0f32)) < 1e-4f32 && noon.to_sun.z > 0.7f32
+    assert noon.sun.x > evening.sun.x && evening.sun.x > evening.sun.z
+    assert place.day(20.0f32).sun.x == 0.0f32
+    // South of the equator it is in the north.
+    assert Place { latitude: -45.0f32, tilt: 0.0f32, first_hour: 6u32, last_hour: 18u32 }.day(12.0f32).to_sun.z < -0.7f32
+}
+
+test "only hours with sun in a window get a light of their own" {
+    let west = Plan { wide: 4.0f32, deep: 4.0f32, high: 2.5f32, openings: [Opening.window(.West, 1.0f32, 1.0f32, 1.0f32, 1.0f32)], things: [] }
+    let hours = west.sun_hours()
+    assert hours.len() == 6u64 && hours[0] == 13u32 && hours[5] == 18u32
+    let none = Plan { wide: 4.0f32, deep: 4.0f32, high: 2.5f32, openings: [Opening.door(.West, 1.0f32, 1.0f32, 2.0f32)], things: [] }
+    assert none.sun_hours().len() == 0u64
+}
+
+@overflow(wrap)
+fn some(i: u32, k: u32) -> f32 {
+    let h = (i * 0x9E3779B1u32) ^ (k * 0x85EBCA77u32)
+    h = (h ^ (h >> 15u32)) * 0xC2B2AE3Du32
+    ((h ^ (h >> 16u32)) >> 8u32).to_f32() / 16777216.0f32
+}
+
+test "the light file gives back what went in" {
+    let hours: [u32; 3] = [13u32, 14u32, 15u32]
+    let light: Vec<math.Vec3> = []
+    let used: Vec<bool> = []
+    for i in 0..3000u32 {
+        for k in 0..5u32 { light.push(math.Vec3.new(some(i, k * 3u32), some(i, k * 3u32 + 1u32), some(i, k * 3u32 + 2u32)).scale(0.7f32)) }
+        used.push(i % 7u32 != 3u32)
+    }
+    let bytes = pack(light, used, hours, 77u32)
+    let .Some(book) = Book.read(bytes) else { assert false; return }
+    assert book.mark == 77u32 && book.spots == 3000u64 && book.hours.len() == 3u64
+    let place = Place { latitude: 45.0f32, tilt: 12.0f32, first_hour: 8u32, last_hour: 19u32 }
+    let at_14 = book.at(place, 14u32)
+    let day = place.day(14.0f32)
+    for i in 0..3000u64 {
+        if !used[i] { continue }
+        let right = light[i * 5u64].mul(day.sky).add(light[i * 5u64 + 1u64].mul(day.ground)).add(light[i * 5u64 + 3u64].mul(day.sun))
+        // At the bright end a step is 2 * 0.7 / 255 of light. Green is at most half a step off, red and blue a whole one.
+        let step = day.sky.add(day.ground).add(day.sun).scale(1.01f32 * 1.4f32 / 255.0f32)
+        assert std.f32.abs(at_14[i].y - right.y) < step.y * 0.5f32
+        assert std.f32.abs(at_14[i].x - right.x) < step.x && std.f32.abs(at_14[i].z - right.z) < step.z
+    }
+    // Broken files are noticed.
+    assert Book.read([]) is .None
+    assert Book.read(bytes[0..15]) is .None
+    assert Book.read(bytes[0..(bytes.len() - 1u64)]) is .None
+}
+
+test "the light file keeps pure colours" {
+    let light: Vec<math.Vec3> = []
+    for c in [math.Vec3.new(1.0f32, 0.0f32, 0.0f32), math.Vec3.new(0.0f32, 1.0f32, 0.0f32), math.Vec3.new(0.0f32, 0.0f32, 1.0f32)] { light.push(c); light.push(c) }
+    let .Some(book) = Book.read(pack(light, [true, true, true], [], 1u32)) else { assert false; return }
+    let place = Place { latitude: 45.0f32, tilt: 0.0f32, first_hour: 8u32, last_hour: 19u32 }
+    let day = place.day(12.0f32)
+    let whole = day.sky.add(day.ground)
+    let at_12 = book.at(place, 12u32)
+    assert at_12[0].x > whole.x * 0.97f32 && at_12[0].y < whole.y * 0.01f32
+    assert at_12[1].y > whole.y * 0.97f32 && at_12[1].x < whole.x * 0.01f32
+    assert at_12[2].z > whole.z * 0.97f32 && at_12[2].y < whole.y * 0.01f32
+}
+
+test "a room gets the light of its windows" {
+    let plan = Plan { wide: 3.0f32, deep: 3.0f32, high: 2.5f32, openings: [Opening.window(.West, 1.0f32, 1.0f32, 0.8f32, 1.2f32)], things: [Thing.new(.Table, 1.5f32, 1.5f32, 0.0f32)] }
+    let effort = daylight.Effort { draft: 32u32, final: 64u32, bounces: 6u32 }
+    let bytes = provide { std.tasks.PoolTasks } { try { plan.light(effort)?.0 } catch { _ => { assert false; return } } }
+    let .Some(book) = Book.read(bytes) else { assert false; return }
+    assert book.mark == plan.mark()
+    let light = book.at(plan.place, 10u32)
+    // The floor 85 cm from the window is brighter than in the far corner, and no value is broken.
+    let near = light[(64u32 * LIGHT_W + 36u32).to_u64()].y
+    let far = light[(4u32 * LIGHT_W + 122u32).to_u64()].y
+    assert near > far * 2.0f32 && far > 0.0f32
+    for i in 0..light.len() { assert light[i].x >= 0.0f32 && light[i].x < 100.0f32 }
+    plan.high = 0.0f32
+    let refused = provide { std.tasks.PoolTasks } { try { plan.light(effort)?; false } catch { LoadError.BadPlan { .. } => true, _ => false } }
+    assert refused
+}
+
+test "whoever stands in a doorway sees no light of another place" {
+    let plan = test_plan()
+    let parts = plan.scene()
+    let outside: u32 = 0u32
+    for i in 0..parts.len() {
+        if parts[i].paint != .Floor { continue }
+        for v in 0..parts[i].pos.len() {
+            let p = parts[i].pos[v]
+            // The light map of the floor ends at the walls.
+            if parts[i].nrm[v].y > 0.9f32 && (p.x < -0.0001f32 || p.x > plan.wide + 0.0001f32 || p.z < -0.0001f32 || p.z > plan.deep + 0.0001f32) { outside = outside + 1u32 }
+        }
+    }
+    assert outside == 0u32
+    // There is still a floor in the doorway, and none of the walls lets light in below.
+    let used: Vec<bool> = []
+    let tree = plan.model(mut used).tree()
+    let door = plan.on_wall(.West, 4.5f32, 0.5f32, 0.05f32)
+    assert tree.find(door, math.Vec3.NEG_Y, true).id != daylight.NOTHING
+    for w in 0..4u64 {
+        let wall = SIDES[w]
+        for k in 0..200u32 {
+            let along = (k.to_f32() + 0.5f32) / 200.0f32 * plan.length(wall)
+            for j in 0..5u32 {
+                let from = plan.on_wall(wall, along, 0.02f32, -0.2f32)
+                let to = plan.on_wall(wall, along, -0.002f32 + 0.001f32 * j.to_f32(), 0.0f32)
+                assert tree.find(from, to.sub(from).normalize_or_zero(), true).id != daylight.NOTHING
+            }
+        }
+    }
+}
+
+test "a closed door keeps the daylight out" {
+    let plan = Plan { wide: 3.0f32, deep: 3.0f32, high: 2.5f32, openings: [Opening.door(.West, 1.0f32, 0.9f32, 2.0f32)], things: [] }
+    let bytes = provide { std.tasks.PoolTasks } { try { plan.light(daylight.Effort { draft: 32u32, final: 64u32, bounces: 4u32 })?.0 } catch { _ => { assert false; return } } }
+    let .Some(book) = Book.read(bytes) else { assert false; return }
+    let light = book.at(plan.place, 10u32)
+    let map = (LIGHT_W * LIGHT_H).to_u64()
+    for i in 0..map { assert light[i].y == 0.0f32 }
+    // Whatever can be seen from the room is dark at all of its corners, and there is no gap to see through.
+    let used: Vec<bool> = []
+    let m = plan.model(mut used)
+    let tree = m.tree()
+    let doors: u32 = 0u32
+    for k in 0..200000u32 {
+        let from = math.Vec3.new(0.1f32 + 2.8f32 * some(k, 1u32), 0.1f32 + 2.3f32 * some(k, 2u32), 0.1f32 + 2.8f32 * some(k, 3u32))
+        let y = some(k, 4u32) * 2.0f32 - 1.0f32
+        let turn = std.f32.sin_cos(std.f32.TAU * some(k, 5u32))
+        let flat = std.f32.sqrt(1.0f32 - y * y)
+        let hit = tree.find(from, math.Vec3.new(flat * turn.1, y, flat * turn.0), false)
+        assert hit.id != daylight.NOTHING && !hit.behind
+        for c in 0..3u64 {
+            let v = m.idx[hit.id.to_u64() * 3u64 + c].to_u64()
+            if m.on_map[v].x > daylight.OWN_LIGHT { continue }
+            doors = doors + 1u32
+            assert light[map + v].y == 0.0f32
+        }
+    }
+    assert doors > 1000u32
+}

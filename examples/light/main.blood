@@ -1,0 +1,30 @@
+namespace room_light
+
+priv fn number(name: str, usual: u32) -> u32 needs { std.sys.Env } {
+    if std.sys.Env.var_non_empty(name) is .Some(raw) {
+        return try { std.num.parse_f64(raw)?.to_u32() } catch { std.Malformed { .. } => usual }
+    }
+    usual
+}
+
+/// Works out the light of a room and writes it to LIGHT_FILE. ROOM is its number in `rooms.at`. LIGHT_DRAFT and LIGHT_FINAL say how many
+/// directions every spot looks in, LIGHT_BOUNCES how often light passes on. LIGHT_LATER moves every sun by so many
+/// minutes, to check what lies between the full hours.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
+    let path = std.sys.Env.var_non_empty("LIGHT_FILE") ?? "light.bin"
+    let effort = daylight.Effort { draft: number("LIGHT_DRAFT", 256u32), final: number("LIGHT_FINAL", 1024u32), bounces: number("LIGHT_BOUNCES", 20u32) }
+    let plan = rooms.at(number("ROOM", 0u32))
+    let later = number("LIGHT_LATER", 0u32).to_f32() / 60.0f32
+    let started = std.perf.now_ns()
+    let (bytes, report) = try { provide { std.tasks.PoolTasks } { plan.light_later(effort, later)? } } catch {
+        room.LoadError.BadPlan { why } => {
+            std.sys.Stdio.eprintln(why)
+            return 2u8
+        }
+        _ => return 2u8,
+    }
+    let s = (std.perf.now_ns() - started).to_f64() / 1000000000.0
+    std.sys.Stdio.eprintln("${report.spots} spots, ${report.triangles} triangles, last bounce changed ${report.change}, ${bytes.len()} bytes, ${s} s")
+    try { std.sys.Fs.write_atomic(path, bytes)? } catch { std.sys.IoError { .. } => return 1u8 }
+    0u8
+}

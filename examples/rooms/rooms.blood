@@ -1,0 +1,78 @@
+namespace rooms
+
+/// A living room with one window to the west, so that the sun comes in all afternoon.
+pub fn living_room() -> room.Plan {
+    let table = room.Thing.new(.Table, 2.225f32, 1.875f32, 0.0f32)
+    // It stands on the rug.
+    table.y = 0.015f32
+    let vase = room.Thing.new(.Vase, 2.475f32, 1.825f32, 0.0f32)
+    vase.y = table.y + table.high
+    room.Plan {
+        wide: 5.15f32,
+        deep: 4.15f32,
+        high: 2.7f32,
+        openings: [
+            room.Opening.window(.West, 1.175f32, 1.8f32, 0.6f32, 1.5f32),
+            room.Opening.door(.East, 2.825f32, 0.9f32, 2.05f32),
+        ],
+        things: [
+            room.Thing.new(.Sofa, 2.175f32, 0.515f32, 0.0f32),
+            room.Thing.new(.Armchair, 4.175f32, 2.025f32, 285.0f32),
+            table,
+            room.Thing.new(.Rug, 2.225f32, 2.025f32, 0.0f32),
+            room.Thing.new(.Bookshelf, 4.275f32, 0.16f32, 0.0f32),
+            room.Thing.new(.Plant, 0.435f32, 0.435f32, 0.0f32),
+            vase,
+        ],
+    }
+}
+
+/// A reading room in a corner of the house. Its windows look south, east and north.
+pub fn reading_room() -> room.Plan {
+    let small = room.Thing.new(.Table, 3.1f32, 2.6f32, 90.0f32)
+    small.wide = 0.6f32
+    small.deep = 0.6f32
+    small.high = 0.5f32
+    // It stands on the rug, like everything around it.
+    small.y = 0.015f32
+    let vase = room.Thing.new(.Vase, 3.1f32, 2.6f32, 0.0f32)
+    vase.y = small.y + small.high
+    vase.main = 0xD9B44Au32
+    let left = room.Thing.new(.Armchair, 2.1f32, 2.9f32, 120.0f32)
+    left.main = 0x55684Fu32
+    left.accent = 0x6E8266u32
+    let right = room.Thing.new(.Armchair, 4.1f32, 2.4f32, 285.0f32)
+    right.main = left.main
+    right.accent = left.accent
+    room.Plan {
+        wide: 6.0f32,
+        deep: 5.0f32,
+        high: 3.0f32,
+        openings: [
+            room.Opening.window(.South, 0.8f32, 1.2f32, 0.3f32, 2.2f32),
+            room.Opening.window(.South, 3.0f32, 1.2f32, 0.3f32, 2.2f32),
+            room.Opening.window(.East, 1.6f32, 1.0f32, 0.9f32, 1.4f32),
+            room.Opening.window(.North, 4.6f32, 0.8f32, 0.9f32, 1.4f32),
+            room.Opening.door(.West, 3.9f32, 0.9f32, 2.1f32),
+        ],
+        things: [
+            room.Thing.new(.Bookshelf, 0.16f32, 1.0f32, 90.0f32),
+            room.Thing.new(.Bookshelf, 0.16f32, 1.95f32, 90.0f32),
+            left,
+            right,
+            small,
+            vase,
+            room.Thing.new(.Rug, 3.1f32, 2.6f32, 0.0f32),
+            room.Thing.new(.Plant, 5.5f32, 0.5f32, 0.0f32),
+        ],
+        walls: 0xDCE3DCu32,
+        floor: 0x8E6440u32,
+        place: room.Place { latitude: 52.0f32, tilt: 0.0f32, first_hour: 7u32, last_hour: 18u32 },
+    }
+}
+
+/// How many rooms `at` knows.
+pub const COUNT: u32 = 2u32
+
+/// The living room for 0, the reading room for 1.
+pub fn at(which: u32) -> room.Plan { if which == 1u32 { reading_room() } else { living_room() } }

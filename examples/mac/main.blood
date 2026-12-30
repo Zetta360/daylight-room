@@ -1,0 +1,78 @@
+namespace room_mac
+
+priv fn number(name: str, usual: f32) -> f32 needs { std.sys.Env } {
+    if std.sys.Env.var_non_empty(name) is .Some(raw) {
+        return try { std.num.parse_f64(raw)?.to_f32() } catch { std.Malformed { .. } => usual }
+    }
+    usual
+}
+
+/// Where the camera stands in each room of `rooms.at`. `sway` moves it a little to the side.
+priv fn camera(which: u32, sway: f32) -> fletch_3d.Camera3D {
+    if which == 1u32 {
+        room.look(math.Vec3.new(5.6f32 - 0.35f32 * sway, 1.6f32, 1.2f32 + 0.2f32 * sway), math.Vec3.new(1.6f32 + 0.3f32 * sway, 0.9f32, 3.4f32), 62.0f32)
+    } else {
+        room.look(math.Vec3.new(4.625f32 - 0.35f32 * sway, 1.55f32, 3.925f32 + 0.2f32 * sway), math.Vec3.new(1.925f32 + 0.3f32 * sway, 0.85f32, 0.975f32), 58.0f32)
+    }
+}
+
+const SAMPLES: u32 = 4u32
+const TEXTURE: u32 = 1024u32
+const SOFTNESS: f32 = 5.0f32
+
+/// Shows a room with the light file LIGHT_FILE from room_light. ROOM is its number in `rooms.at`.
+/// With ROOM_PICTURE it saves one picture there, at the time of day ROOM_HOUR. Otherwise it opens a window in which the
+/// day goes by.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
+    let which = number("ROOM", 0.0f32).to_u32()
+    let plan = rooms.at(which)
+    let first = plan.place.first_hour.to_f32()
+    let hours = plan.place.last_hour.to_f32() - first
+    let w = number("ROOM_W", 1600.0f32).to_u32()
+    let h = number("ROOM_H", 1000.0f32).to_u32()
+    try {
+        let bytes = std.sys.Fs.read(std.sys.Env.var_non_empty("LIGHT_FILE") ?? "light.bin")?
+        let .Some(book) = room.Book.read(bytes) else {
+            std.sys.Stdio.eprintln("This is not a light file.")
+            return 1u8
+        }
+        if std.sys.Env.var_non_empty("ROOM_PICTURE") is .Some(path) {
+            let picture = provide { fletch_mac.MacSys, fletch_mac.Offscreen(w, h) } {
+                let r = room.Room.load(move plan, move book, w, h, SAMPLES, TEXTURE)?
+                let _ = r.set_hour(number("ROOM_HOUR", 15.0f32))
+                r.draw(camera(which, 0.0f32), .Baked, r.exposure(), SOFTNESS)
+                fletch_mac.Offscreen.snapshot_image()
+            }
+            std.sys.Fs.write_atomic(path, fletch_2d.image_encode_png(picture)?)?
+            return 0u8
+        }
+        // Twice as fine as the window, for sharp edges on every screen.
+        provide { fletch_mac.MacSys, fletch_mac.Window("Room", w / 2u32, h / 2u32) } {
+            let r = room.Room.load(move plan, move book, w, h, SAMPLES, TEXTURE)?
+            let n: u32 = 0u32
+            while !fletch_core.window_should_close() {
+                fletch_mac.begin_drawing()
+                // A day takes a minute.
+                let _ = r.set_hour(first + std.f32.fract(n.to_f32() / 3600.0f32) * hours)
+                r.draw(camera(which, std.f32.sin(n.to_f32() * 0.01f32)), .Baked, r.exposure(), SOFTNESS)
+                fletch_mac.end_drawing()
+                n = n + 1u32
+            }
+        }
+    } catch {
+        room.LoadError.BadPlan { why } | room.LoadError.Shader { why } => {
+            std.sys.Stdio.eprintln(why)
+            return 2u8
+        }
+        room.LoadError.OtherLight => {
+            std.sys.Stdio.eprintln("The light file was made for another room. Run room_light again.")
+            return 3u8
+        }
+        image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => return 1u8,
+        std.sys.IoError { path, .. } => {
+            std.sys.Stdio.eprintln("Could not read or write ${path}")
+            return 1u8
+        }
+    }
+    0u8
+}

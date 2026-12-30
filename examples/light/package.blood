@@ -1,0 +1,10 @@
+Package {
+    name: "room_light"
+    version: "0.1.0"
+    entry: "room_light.main"
+    deps: [
+        Dep { name: "rooms" },
+        Dep { name: "daylight" },
+        Dep { name: "room" },
+    ]
+}
